@@ -1,0 +1,47 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Read version
+        run: |
+          VERSION=$(jq -r .version_number manifest.json)
+          grep -q "Version = \"$VERSION\"" src/Plugin.cs || { echo "::error::Version in src/Plugin.cs does not match manifest.json"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: dotnet build src/PeakTextChat_Fix.csproj -c Release -p:Version=$VERSION
+
+      - name: Package for Thunderstore
+        run: |
+          sudo apt-get update && sudo apt-get install -y librsvg2-bin
+          mkdir package
+          rsvg-convert -w 256 -h 256 icon.svg -o package/icon.png
+          cp manifest.json README.md CHANGELOG.md LICENSE package/
+          cp src/bin/Release/netstandard2.1/PeakTextChat_Fix.dll package/
+          cd package && zip -r "../PeakTextChat_Fix-$VERSION.zip" .
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already released"
+          else
+            gh release create "v$VERSION" "PeakTextChat_Fix-$VERSION.zip" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file CHANGELOG.md
+          fi
